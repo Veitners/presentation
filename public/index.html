@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Department Chat</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+  :root{--bg:#f4f5f7;--card:#fff;--ink:#111;--muted:#6b7280;--accent:#4f46e5;--mine:#4f46e5;--theirs:#e8eaee}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink)}
+  .screen{display:none;height:100%;flex-direction:column}
+  .screen.active{display:flex}
+  .center{max-width:480px;width:100%;margin:0 auto;padding:28px 20px;overflow:auto}
+  h1{margin:0 0 6px;font-size:28px} .sub{color:var(--muted);margin:0 0 22px}
+  label{display:block;font-weight:600;margin:18px 0 8px}
+  input[type=text]{width:100%;padding:14px;font-size:16px;border:1px solid #d1d5db;border-radius:12px;background:#fff}
+  select{width:100%;padding:14px;font-size:16px;border:1px solid #d1d5db;border-radius:12px;background:#fff}
+  button.primary{width:100%;margin-top:24px;padding:15px;font-size:17px;font-weight:600;color:#fff;background:var(--accent);border:0;border-radius:12px;cursor:pointer}
+  button.primary:disabled{opacity:.4;cursor:not-allowed}
+  header{display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--card);border-bottom:1px solid #e5e7eb;padding-top:max(12px,env(safe-area-inset-top))}
+  header .t{flex:1;font-weight:700} header small{color:var(--muted);font-weight:400;display:block}
+  header button{border:0;background:none;color:var(--accent);font-size:15px;cursor:pointer}
+  #log{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:6px}
+  .msg{max-width:78%;padding:9px 13px;border-radius:16px;background:var(--theirs);word-wrap:break-word;overflow-wrap:anywhere;white-space:pre-wrap}
+  .msg .n{font-size:12px;font-weight:700;color:var(--muted);margin-bottom:2px}
+  .msg .tm{font-size:11px;opacity:.6;margin-top:3px;text-align:right}
+  .msg.me{align-self:flex-end;background:var(--mine);color:#fff}
+  .msg.me .n{display:none}
+  .sys{align-self:center;font-size:12px;color:var(--muted);padding:2px 0}
+  form.send{display:flex;gap:8px;padding:10px;background:var(--card);border-top:1px solid #e5e7eb;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+  form.send input{flex:1;padding:12px 14px;font-size:16px;border:1px solid #d1d5db;border-radius:22px}
+  form.send button{padding:0 18px;border:0;border-radius:22px;background:var(--accent);color:#fff;font-weight:600;font-size:16px}
+  .panel{position:fixed;inset:0;background:#0006;display:none;align-items:flex-end;justify-content:center;z-index:10}
+  .panel.open{display:flex}
+  .sheet{background:var(--bg);width:100%;max-width:520px;height:85%;border-radius:18px 18px 0 0;display:flex;flex-direction:column;overflow:hidden}
+  .sheet header{border-radius:18px 18px 0 0}
+  #ideas{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+  .idea{display:flex;gap:12px;align-items:center;background:var(--card);padding:12px;border-radius:14px;box-shadow:0 1px 3px #0001}
+  .idea .b{flex:1;overflow-wrap:anywhere} .idea .by{font-size:12px;color:var(--muted);margin-top:3px}
+  .vote{min-width:52px;padding:8px 6px;border:1px solid #d1d5db;border-radius:12px;background:#fff;font-size:15px;cursor:pointer;text-align:center}
+  .vote.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .vote b{display:block;font-size:17px}
+  .empty{color:var(--muted);text-align:center;padding:30px 10px}
+  #banner{display:none;background:#fef3c7;color:#92400e;text-align:center;padding:6px;font-size:13px}
+</style>
+</head>
+<body>
+
+<section id="join" class="screen active">
+  <div class="center">
+    <h1>Welcome</h1>
+    <p class="sub">Pick your department to join its chat room.</p>
+    <label for="name">Your name</label>
+    <input id="name" type="text" maxlength="24" placeholder="e.g. Alex" autocomplete="nickname">
+    <label>Department</label>
+    <select id="depts"></select>
+    <button class="primary" id="go" disabled>Join chat</button>
+  </div>
+</section>
+
+<section id="chat" class="screen">
+  <header>
+    <div class="t"><span id="roomName"></span><small id="online"></small></div>
+    <button id="ideasBtn">Ideas (<span id="ideaCount">0</span>)</button>
+    <button id="leave">Switch</button>
+  </header>
+  <div id="banner">Reconnecting…</div>
+  <div id="log"></div>
+  <form class="send" id="form">
+    <input id="text" maxlength="1000" placeholder="Message" autocomplete="off">
+    <button>Send</button>
+  </form>
+</section>
+
+<div class="panel" id="panel">
+  <div class="sheet">
+    <header><div class="t">Ideas<small>Add an idea and vote for the best ones</small></div><button id="closeIdeas">Close</button></header>
+    <div id="ideas"></div>
+    <form class="send" id="ideaForm">
+      <input id="ideaText" maxlength="280" placeholder="Share an idea" autocomplete="off">
+      <button>Add</button>
+    </form>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let clientId = localStorage.cid || (localStorage.cid = Math.random().toString(36).slice(2) + Date.now().toString(36));
+let depts = [], sel = localStorage.dept || null, ws, name = '', closing = false;
+$('name').value = localStorage.name || '';
+
+// ?dept=sales in the URL preselects a department (handy for per-department QR codes)
+const qd = new URLSearchParams(location.search).get('dept');
+if (qd) sel = qd;
+
+fetch('/api/departments').then(r => r.json()).then(d => {
+  d.sort((a, b) => a.name.localeCompare(b.name));
+  depts = d;
+  if (!depts.find(x => x.id === sel)) sel = null;
+  $('depts').innerHTML = '<option value="">Select your department</option>' + d.map(x => `<option value="${x.id}">${x.name}</option>`).join('');
+  $('depts').onchange = () => { sel = $('depts').value || null; render(); };
+  render();
+});
+
+function render() {
+  $('depts').value = sel || '';
+  $('go').disabled = !(sel && $('name').value.trim());
+}
+$('name').oninput = render;
+$('go').onclick = () => { name = $('name').value.trim(); localStorage.name = name; localStorage.dept = sel; enter(); };
+
+function enter() {
+  const d = depts.find(x => x.id === sel);
+  $('roomName').textContent = d.name;
+  $('online').textContent = '';
+  $('log').innerHTML = '';
+  $('join').classList.remove('active'); $('chat').classList.add('active');
+  closing = false; connect();
+}
+
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onopen = () => { $('banner').style.display = 'none'; $('log').innerHTML = ''; ws.send(JSON.stringify({ type: 'join', room: sel, name, clientId })); };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'history') m.messages.forEach(add);
+    else if (m.type === 'ideas') renderIdeas(m.ideas);
+    else if (m.type === 'presence') $('online').textContent = `${m.count} online`;
+    else if (m.type === 'error') alert(m.error);
+    else add(m);
+  };
+  ws.onclose = () => { if (!closing) { $('banner').style.display = 'block'; setTimeout(connect, 1500); } };
+}
+
+function renderIdeas(list) {
+  $('ideaCount').textContent = list.length;
+  const box = $('ideas');
+  if (!list.length) { box.innerHTML = '<div class="empty">No ideas yet. Be the first to add one.</div>'; return; }
+  box.textContent = '';
+  [...list].sort((a, b) => b.votes - a.votes || a.ts - b.ts).forEach(i => {
+    const el = document.createElement('div'); el.className = 'idea';
+    const b = document.createElement('div'); b.className = 'b'; b.textContent = i.text;
+    const by = document.createElement('div'); by.className = 'by'; by.textContent = 'by ' + i.name; b.appendChild(by);
+    const v = document.createElement('button'); v.className = 'vote' + (i.voted ? ' on' : '');
+    v.innerHTML = '<b></b>' + (i.voted ? 'Voted' : 'Vote'); v.firstChild.textContent = i.votes;
+    v.onclick = () => ws.send(JSON.stringify({ type: 'vote', id: i.id }));
+    el.append(b, v); box.appendChild(el);
+  });
+}
+$('ideasBtn').onclick = () => $('panel').classList.add('open');
+$('closeIdeas').onclick = () => $('panel').classList.remove('open');
+$('ideaForm').onsubmit = e => {
+  e.preventDefault();
+  const text = $('ideaText').value.trim();
+  if (!text || ws.readyState !== 1) return;
+  ws.send(JSON.stringify({ type: 'idea', text }));
+  $('ideaText').value = '';
+};
+
+function add(m) {
+  const log = $('log');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const el = document.createElement('div');
+  if (m.type === 'system') { el.className = 'sys'; el.textContent = m.text; }
+  else {
+    el.className = 'msg' + (m.name === name ? ' me' : '');
+    const n = document.createElement('div'); n.className = 'n'; n.textContent = m.name;
+    const t = document.createElement('div'); t.textContent = m.text;
+    const tm = document.createElement('div'); tm.className = 'tm';
+    tm.textContent = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    el.append(n, t, tm);
+  }
+  log.appendChild(el);
+  if (atBottom || m.name === name) log.scrollTop = log.scrollHeight;
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  if (!text || ws.readyState !== 1) return;
+  ws.send(JSON.stringify({ type: 'chat', text }));
+  $('text').value = '';
+};
+$('leave').onclick = () => {
+  closing = true; ws.close(); $('panel').classList.remove('open');
+  $('chat').classList.remove('active'); $('join').classList.add('active'); render();
+};
+</script>
+</body>
+</html>
